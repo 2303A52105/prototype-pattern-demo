@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Prototype Pattern - Reorder Demo</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Arial; margin: 18px; background:#f3f4f6; color:#111827; }
+    header { display:flex; gap:12px; align-items:center; margin-bottom:18px; }
+    .card { background:white; border-radius:10px; padding:14px; box-shadow:0 6px 18px rgba(15,23,42,0.06); margin-bottom:12px; }
+    .orders { display:flex; gap:12px; flex-wrap:wrap; }
+    .order-card { width:320px; }
+    button { background:#ff6b3d; color:white; border:none; padding:8px 12px; border-radius:8px; cursor:pointer; }
+    button.secondary { background:#374151; }
+    .muted { color:#6b7280; font-size:13px; }
+    ul { padding-left:18px; margin:6px 0; }
+    label { display:block; margin-top:8px; font-size:13px; color:#374151; }
+    input, textarea { width:100%; padding:8px;border-radius:6px;border:1px solid #e5e7eb; }
+    .test-output { background:#111827; color:white; padding:10px; border-radius:8px; font-family:monospace; white-space:pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Prototype Pattern — Reorder Demo</h1>
+    <div class="muted">(Food Delivery)</div>
+  </header>
+
+  <div class="card">
+    <strong>Controls</strong>
+    <div style="margin-top:8px;">
+      <button onclick="addSampleOrder()">➕ Add Sample Order</button>
+      <button class="secondary" onclick="runTests()">🧪 Run Shallow vs Deep Tests</button>
+      <button onclick="clearAll()">🗑️ Clear All</button>
+    </div>
+    <div style="margin-top:8px" class="muted">
+      Add a sample order, then click "Reorder (Deep Clone)" on any order. Edit the cloned order to see original stay unchanged.
+    </div>
+  </div>
+
+  <div id="orders" class="orders"></div>
+
+  <div class="card">
+    <strong>Test Output</strong>
+    <div id="output" class="test-output">No tests run yet.</div>
+  </div>
+
+<script>
+/* ----------------------
+   Utilities & Data Model
+   ---------------------- */
+function generateId() {
+  return 'ord_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+}
+
+/* Order class with clone methods */
+class Order {
+  constructor({ id=null, customer='Guest', items=[], address='', notes='' } = {}) {
+    this.id = id || generateId();
+    this.customer = customer;
+    // items is an array of {name, qty, price}
+    this.items = items;
+    this.address = address;
+    this.notes = notes;
+    this.total = this.calculateTotal();
+  }
+
+  calculateTotal() {
+    return (this.items || []).reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
+  }
+
+  // SHALLOW clone: top-level properties copied but nested arrays/objects still reference same objects
+  cloneShallow() {
+    // Note: this creates a new Order instance but items array is the same array reference
+    return new Order({
+      customer: this.customer,
+      items: this.items,    // same reference -> demonstrates shallow copy
+      address: this.address,
+      notes: this.notes
+    });
+  }
+
+  // DEEP clone: fully decoupled. We use structuredClone if available; else JSON fallback
+  cloneDeep() {
+    let data;
+    try {
+      if (typeof structuredClone === 'function') {
+        data = structuredClone(this);
+      } else {
+        throw new Error('structuredClone not available');
+      }
+    } catch (e) {
+      // fallback: JSON (note: loses functions and non-serializable fields)
+      data = JSON.parse(JSON.stringify(this));
+    }
+    // Ensure new id and return as Order instance
+    data.id = null;
+    return Order.from(data);
+  }
+
+  static from(obj) {
+    // Copy nested structures to ensure we generate new inner objects
+    const items = (obj.items || []).map(it => ({ name: it.name, qty: it.qty, price: it.price }));
+    return new Order({
+      customer: obj.customer,
+      items,
+      address: obj.address,
+      notes: obj.notes
+    });
+  }
+
+  toSummary() {
+    return `${this.customer} — ₹${this.calculateTotal().toFixed(2)} — ${this.address}`;
+  }
+}
+
+/* ----------------------
+   Persistence (localStorage)
+   ---------------------- */
+const STORAGE_KEY = 'prototype_demo_orders';
+let orders = loadOrders();
+
+function saveOrders() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
+}
+
+function loadOrders() {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) {
+    // start with a default order
+    return [ new Order({
+      customer: 'Sowmya',
+      items: [{name:'Paneer Butter Masala', qty:1, price:250}, {name:'Butter Naan', qty:2, price:35}],
+      address: 'SR University Hostel',
+      notes: 'No onions please'
+    }) ];
+  }
+  try {
+    const arr = JSON.parse(raw);
+    return arr.map(o => Order.from(o));
+  } catch (e) {
+    return [];
+  }
+}
+
+/* ----------------------
+   Rendering / UI actions
+   ---------------------- */
+function renderOrders() {
+  const container = document.getElementById('orders');
+  container.innerHTML = '';
+  orders.forEach((o, idx) => {
+    const div = document.createElement('div');
+    div.className = 'card order-card';
+    div.innerHTML = `
+      <strong>Order #${idx+1}</strong>
+      <div class="muted">${o.toSummary()}</div>
+      <div style="margin-top:8px">
+        <ul>
+          ${o.items.map(it => `<li>${it.qty} × ${it.name} — ₹${it.price}</li>`).join('')}
+        </ul>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button onclick="reorderDeep(${idx})">🔁 Reorder (Deep Clone)</button>
+        <button class="secondary" onclick="reorderShallow(${idx})">🔁 Reorder (Shallow Clone)</button>
+        <button onclick="editOrder(${idx})">✏️ Edit</button>
+      </div>
+      <div style="margin-top:6px" class="muted">ID: ${o.id}</div>
+    `;
+    container.appendChild(div);
+  });
+}
+
+function addSampleOrder() {
+  const o = new Order({
+    customer: 'Akash',
+    items: [{name:'Veg Biryani', qty:1, price:180}, {name:'Raita', qty:1, price:20}],
+    address: 'Block B, SR University',
+    notes: ''
+  });
+  orders.push(o);
+  saveOrders();
+  renderOrders();
+}
+
+/* Reorder (deep): clone, open editor for the clone */
+function reorderDeep(index) {
+  const original = orders[index];
+  const clone = original.cloneDeep();
+  // pre-edit the clone so student can see difference
+  clone.notes = 'Reordered using deep clone';
+  orders.push(clone);
+  saveOrders();
+  renderOrders();
+  // show console info
+  console.log('Deep clone created: clone id=', clone.id, 'original id=', original.id);
+}
+
+/* Reorder (shallow): clone shallowly (shared items array) */
+function reorderShallow(index) {
+  const original = orders[index];
+  const clone = original.cloneShallow();
+  clone.notes = 'Reordered using shallow clone';
+  orders.push(clone);
+  saveOrders();
+  renderOrders();
+  console.log('Shallow clone created: clone id=', clone.id, 'original id=', original.id);
+}
+
+/* Edit order: simple prompt-based editor for demo */
+function editOrder(index) {
+  const o = orders[index];
+  const name = prompt('Customer name:', o.customer);
+  if (name === null) return;
+  o.customer = name;
+  const addr = prompt('Address:', o.address);
+  if (addr !== null) o.address = addr;
+  // Quick way to add an extra item (demonstrate mutation)
+  const add = confirm('Add an "Extra Packet" item to this order? (This will mutate items array)');
+  if (add) {
+    o.items.push({name:'Extra Packet', qty:1, price:10});
+  }
+  // Recompute total
+  o.total = o.calculateTotal();
+  saveOrders();
+  renderOrders();
+}
+
+/* Clear */
+function clearAll() {
+  if (!confirm('Clear all orders from storage?')) return;
+  localStorage.removeItem(STORAGE_KEY);
+  orders = [];
+  renderOrders();
+}
+
+/* ----------------------
+   Tests to demonstrate independence (shallow vs deep)
+   ---------------------- */
+function runTests() {
+  let out = '';
+  // setup: make an order with nested array
+  const original = new Order({
+    customer: 'TestUser',
+    items: [{name:'A', qty:1, price:10}, {name:'B', qty:2, price:5}],
+    address: 'Test Address',
+    notes: ''
+  });
+
+  const shallow = original.cloneShallow();
+  const deep = original.cloneDeep();
+
+  // mutate cloned items
+  shallow.items.push({name:'ShallowAdded', qty:1, price:1});
+  deep.items.push({name:'DeepAdded', qty:1, price:1});
+
+  out += 'ORIGINAL ITEMS AFTER CLONES MUTATE:\n';
+  out += 'original.items: ' + JSON.stringify(original.items) + '\n\n';
+  out += 'shallow.items: ' + JSON.stringify(shallow.items) + '\n';
+  out += 'deep.items:    ' + JSON.stringify(deep.items) + '\n\n';
+
+  out += 'Observation:\n';
+  out += '- After adding to shallow.items, original.items also shows that added item (shared reference).\n';
+  out += '- After adding to deep.items, original.items is unchanged.\n\n';
+
+  document.getElementById('output').textContent = out;
+  console.log(out);
+}
+
+/* Initial render */
+renderOrders();
+</script>
+</body>
+</html>
